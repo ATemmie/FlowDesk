@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.md text eol=lf
+*.png binary
+*.ico binary
+*.ttf binary
+third-party/**/*.txt -text
+bandwidth/src/Flow.Desktop/Fonts/*-LICENSE.txt -text

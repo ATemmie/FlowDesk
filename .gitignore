@@ -1,0 +1,18 @@
+# .NET and IDE files
+bin/
+obj/
+/bandwidth/build/
+.vs/
+*.user
+*.suo
+*_wpftmp.csproj
+
+# Local verification output, profiles, and temporary rules
+__pycache__/
+*.pyc
+/verification/**/*.json
+/verification/**/*.png
+/verification/**/runs/
+/verification/**/edge-test-*/
+/verification/**/ui-rules-*/
+/verification/ui-showcase/
