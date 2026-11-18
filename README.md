@@ -43,4 +43,10 @@ FlowDesk 是一款 Windows x64 桌面带宽工具。你可以在下载文件或�
 .\bandwidth\build.ps1
 ```
 
-生成的独立可执行文件位于 `bandwidth/build/publish/FlowDesk.exe`。代理与流量控制位于 [Flow.Core](bandwidth/src/Flow.Core/)，桌面界面和 Windows 集成位于 [Flow.Desktop](bandwidth/src/Flow.Desktop/)。字体、诊断库和随附运行时的许可见 [第三方声明](third-party/)。
+生成的独立可执行文件位于 `bandwidth/build/publish/FlowDesk.exe`。代理与流量控制位于 [Flow.Core](bandwidth/src/Flow.Core/)，桌面界面和 Windows 集成位于 [Flow.Desktop](bandwidth/src/Flow.Desktop/)。
+
+## 开源许可
+
+FlowDesk 的原创代码和文档采用 MIT 许可证，授权也适用于 v1.0.0。你可以使用、修改、分发和商用这些内容，包括将其集成到闭源产品中。分发副本或其中的重要部分时，请保留版权声明和完整许可文本。软件按现状提供。[查看 MIT 许可证](LICENSE)
+
+随附的字体、.NET 运行时和诊断组件分别适用各自的条款。可选的 NetLimiter 5 集成需要独立取得原厂授权。[查看第三方许可](third-party/)

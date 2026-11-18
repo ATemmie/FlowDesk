@@ -2,8 +2,9 @@
 
 Run without an external service: python transfer_probe.py run --runners python curl
 Test an explicit proxy:         python transfer_probe.py run --proxy 127.0.0.1:8111
-Host a LAN origin:              python transfer_probe.py serve --bind 192.168.1.4 --port 8050
-Use it from a client:           python transfer_probe.py run --origin http://192.168.1.4:8050
+For a LAN test, replace <server-ip> with the test server's LAN address:
+    python transfer_probe.py serve --bind <server-ip> --port 8050
+    python transfer_probe.py run --origin http://<server-ip>:8050
 """
 
 import argparse

@@ -16,3 +16,8 @@ __pycache__/
 /verification/**/edge-test-*/
 /verification/**/ui-rules-*/
 /verification/ui-showcase/
+
+# FlowDesk per-user settings and dedicated browser profiles
+rules.json
+windows-proxy-lease.json
+Browser-[0-9]*/
