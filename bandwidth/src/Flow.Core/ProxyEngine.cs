@@ -165,7 +165,7 @@ public sealed class ProxyEngine(IWebProxy? upstreamProxy = null) : IAsyncDisposa
                 }
                 var app = FindApplication(path);
                 var localStream = client.GetStream();
-                var input = new ProxyInput(localStream);
+                using var input = new ProxyInput(localStream);
                 var request = await ProxyRequest.ReadAsync(input, token).ConfigureAwait(false);
                 var provider = Volatile.Read(ref currentUpstream);
                 var via = provider == null ? null : await Task.Run(() => ProxyRoute.For(provider, request.Destination), token).WaitAsync(token).ConfigureAwait(false);
@@ -187,7 +187,7 @@ public sealed class ProxyEngine(IWebProxy? upstreamProxy = null) : IAsyncDisposa
                     throw new ProxyProtocolException(502, "The configured route points back to this proxy.");
 
                 var remoteStream = upstream.GetStream();
-                var remoteInput = new ProxyInput(remoteStream);
+                using var remoteInput = new ProxyInput(remoteStream);
                 if (request.Tunnel)
                 {
                     if (via != null)
@@ -326,6 +326,7 @@ public sealed class ProxyEngine(IWebProxy? upstreamProxy = null) : IAsyncDisposa
 
     static async Task CopyAsync(ProxyInput source, Stream destination, Application app, bool upload, long? bytes, CancellationTokenSource lifetime)
     {
+        if (bytes == 0) return;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(65536);
         try
         {

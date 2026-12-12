@@ -4,12 +4,12 @@
         Style="{StaticResource {x:Type Window}}" Title="连接方式"
         Width="560" MaxHeight="690" SizeToContent="Height"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
-        Background="#151619" Foreground="#F2F0E9" UseLayoutRounding="True">
+        Background="{DynamicResource Floor}" Foreground="{DynamicResource Ink}" UseLayoutRounding="True">
     <Window.Resources>
         <Style x:Key="ModeCard" TargetType="RadioButton">
-            <Setter Property="Background" Value="#202125"/>
-            <Setter Property="Foreground" Value="#F2F0E9"/>
-            <Setter Property="BorderBrush" Value="#3E4046"/>
+            <Setter Property="Background" Value="{DynamicResource Panel}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -17,15 +17,15 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="Card" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="15,12">
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="11" Padding="15,12">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="28"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <Grid Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,3,0,0">
-                                    <Ellipse x:Name="Ring" Stroke="#91949E" StrokeThickness="1.4"/>
-                                    <Ellipse x:Name="Dot" Width="7" Height="7" Fill="#FF683D" Visibility="Hidden"/>
+                                    <Ellipse x:Name="Ring" Stroke="{DynamicResource Field}" StrokeThickness="1.4"/>
+                                    <Ellipse x:Name="Dot" Width="7" Height="7" Fill="{DynamicResource Focus}" Visibility="Hidden"/>
                                 </Grid>
                                 <ContentPresenter Grid.Column="1" ContentSource="Content"
                                                   HorizontalAlignment="Stretch" VerticalAlignment="Center"
@@ -34,24 +34,24 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Card" Property="BorderBrush" Value="#787A83"/>
-                                <Setter TargetName="Card" Property="Background" Value="#28292E"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Slate}"/>
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource Hover}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Card" Property="BorderBrush" Value="#FF683D"/>
-                                <Setter TargetName="Card" Property="Background" Value="#2D2523"/>
-                                <Setter TargetName="Ring" Property="Stroke" Value="#FF835E"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Focus}"/>
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource Select}"/>
+                                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Focus}"/>
                                 <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Card" Property="BorderBrush" Value="#93BAEE"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Blue}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Foreground" Value="#B4B4B8"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Slate}"/>
                                 <Setter Property="Cursor" Value="Arrow"/>
-                                <Setter TargetName="Card" Property="Background" Value="#1C1D20"/>
-                                <Setter TargetName="Card" Property="BorderBrush" Value="#323338"/>
-                                <Setter TargetName="Ring" Property="Stroke" Value="#62646B"/>
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource Subtle}"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Line}"/>
+                                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Slate}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -68,16 +68,16 @@
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="LineHeight" Value="19"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Foreground" Value="#B2B2B6"/>
+            <Setter Property="Foreground" Value="{DynamicResource Slate}"/>
         </Style>
         <Style x:Key="Permission" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#A2A2A5"/>
+            <Setter Property="Foreground" Value="{DynamicResource Slate}"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
     </Window.Resources>
     <DockPanel>
-        <Border DockPanel.Dock="Bottom" BorderBrush="#35363C" BorderThickness="0,1,0,0" Padding="24,13,24,15">
+        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,13,24,15">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Content="返回" IsCancel="True" MinWidth="70" Padding="12,7" Margin="0,0,8,0"/>
                 <Button Content="使用此方式" Style="{StaticResource Primary}" IsDefault="True" Click="Apply_Click"
@@ -86,7 +86,7 @@
         </Border>
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="24,20,24,18">
-                <TextBlock Text="选择流量接入方式" Foreground="#F2F0E9" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,16"/>
+                <TextBlock Text="选择流量接入方式" Foreground="{DynamicResource Ink}" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,16"/>
                 <RadioButton x:Name="Proxy" GroupName="mode" Style="{StaticResource ModeCard}"
                              AutomationProperties.Name="浏览器与代理">
                     <StackPanel>
@@ -97,7 +97,7 @@
                         <TextBlock Style="{StaticResource ModeSummary}" Text="为接入的 HTTP / HTTPS 连接分别限制下载和上传。此方式适合浏览器和支持代理的应用。"/>
                     </StackPanel>
                 </RadioButton>
-                <Border Margin="0,6,0,1" Background="#1C1D20" CornerRadius="6" Padding="12,7">
+                <Border Margin="0,6,0,1" Background="{DynamicResource Subtle}" CornerRadius="6" Padding="12,7">
                     <Border.Style>
                         <Style TargetType="Border">
                             <Setter Property="Visibility" Value="Collapsed"/>
@@ -110,10 +110,10 @@
                     </Border.Style>
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="本机地址" Foreground="#A2A2A5" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBlock Text="本机地址" Foreground="{DynamicResource Slate}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
                         <TextBox x:Name="EndpointText" Grid.Column="1" AutomationProperties.Name="代理地址"
                                  FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" FontSize="12"
-                                 Foreground="#C0D5F2" Background="Transparent" BorderThickness="0" Padding="0"
+                                 Foreground="{DynamicResource Blue}" Background="Transparent" BorderThickness="0" Padding="0"
                                  VerticalContentAlignment="Center" IsReadOnly="True"/>
                         <Button Grid.Column="2" Content="复制地址" Click="Copy_Click" FontSize="12" Padding="10,5" Margin="8,0,0,0">
                             <Button.Style>
@@ -149,7 +149,7 @@
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsEnabled,ElementName=SystemMode}" Value="False">
                                                 <Setter Property="Text" Value="当前不可用"/>
-                                                <Setter Property="Foreground" Value="#C1A591"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource Slate}"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>

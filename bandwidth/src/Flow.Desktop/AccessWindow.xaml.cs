@@ -9,6 +9,11 @@ public partial class AccessWindow : Window
         InitializeComponent();
         Proxy.IsChecked = mode == AccessMode.Proxy; Upload.IsChecked = mode == AccessMode.Upload; SystemMode.IsChecked = mode == AccessMode.System;
         EndpointText.Text = port > 0 ? $"http://127.0.0.1:{port}" : "请先启用浏览器与代理模式";
+        ShowAvailability(driverReady,serviceReason);
+        MaxHeight=Math.Min(MaxHeight,SystemParameters.WorkArea.Height);
+    }
+    internal void ShowAvailability(bool driverReady,string? serviceReason)
+    {
         SystemMode.IsEnabled = driverReady;
         SystemDetail.Text = driverReady ? "使用本机现有 NetLimiter 的官方接口管理自己的规则，适用于直接联网的程序，需有效的原版授权。" : serviceReason ?? "此选项需要本机已有可用的 NetLimiter 5 服务；上面两种方式可独立使用。";
     }

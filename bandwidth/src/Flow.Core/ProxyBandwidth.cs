@@ -21,7 +21,7 @@ internal sealed class ProxyBandwidth
         lock (gate)
         {
             if (rate == bytesPerSecond) return;
-            rate = bytesPerSecond;
+            Volatile.Write(ref rate, bytesPerSecond);
             credit = 0;
             updated = Stopwatch.GetTimestamp();
             var previous = changed;
@@ -30,7 +30,12 @@ internal sealed class ProxyBandwidth
         }
     }
 
-    public async ValueTask<int> AllowAsync(int remaining, CancellationToken token)
+    // Uncapped transfers shouldn't serialize every buffer on a per-app lock.
+    // The slow path checks the rate again under the lock for live changes.
+    public ValueTask<int> AllowAsync(int remaining, CancellationToken token) =>
+        Volatile.Read(ref rate) == 0 ? new(remaining) : WaitForSliceAsync(remaining, token);
+
+    async ValueTask<int> WaitForSliceAsync(int remaining, CancellationToken token)
     {
         LinkedListNode<TaskCompletionSource>? turn = null;
         lock (gate)

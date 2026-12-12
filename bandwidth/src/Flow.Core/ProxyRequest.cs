@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -10,47 +11,64 @@ internal sealed class ProxyProtocolException(int status, string message) : IOExc
 
 // Keep bytes read past the request headers: browsers can send a POST body or
 // the start of a tunnel immediately, in the same TCP read as the headers.
-internal sealed class ProxyInput(Stream stream)
+internal sealed class ProxyInput(Stream stream) : IDisposable
 {
-    readonly byte[] buffer = new byte[8192];
+    const int MaxLine = 8192;
+    byte[]? buffer;
     int offset, count;
 
-    public async ValueTask<int> ReadAsync(Memory<byte> destination, CancellationToken token)
+    public void Dispose()
     {
-        if (offset == count) return await stream.ReadAsync(destination, token).ConfigureAwait(false);
+        // Headers may contain credentials. Clear the buffer before reuse.
+        if (buffer != null) ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        buffer = null;
+    }
+
+    public ValueTask<int> ReadAsync(Memory<byte> destination, CancellationToken token)
+    {
+        if (offset == count) return stream.ReadAsync(destination, token);
         int size = Math.Min(destination.Length, count - offset);
-        buffer.AsMemory(offset, size).CopyTo(destination);
+        buffer!.AsMemory(offset, size).CopyTo(destination);
         offset += size;
-        return size;
+        return new(size);
     }
 
     public async ValueTask<string> LineAsync(CancellationToken token)
     {
-        using var line = new MemoryStream();
-        while (line.Length <= 8192)
+        // Direct downloads never parse a header on the upstream side.
+        buffer ??= ArrayPool<byte>.Shared.Rent(MaxLine);
+        MemoryStream? split = null;
+        while (true)
         {
             if (offset == count)
             {
-                count = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
+                count = await stream.ReadAsync(buffer.AsMemory(0, MaxLine), token).ConfigureAwait(false);
                 offset = 0;
                 if (count == 0) throw new EndOfStreamException();
             }
             int end = Array.IndexOf(buffer, (byte)'\n', offset, count - offset);
             int bytes = end < 0 ? count - offset : end - offset;
-            line.Write(buffer, offset, bytes);
-            offset += bytes;
-            if (line.Length > 8192) break;
-            if (end >= 0)
+            if ((split?.Length ?? 0) + bytes > MaxLine)
+                throw new ProxyProtocolException(431, "Request header line too large");
+            if (end < 0)
             {
-                offset++;
-                int length = (int)line.Length;
-                var data = line.GetBuffer();
-                if (length == 0 || data[length - 1] != '\r')
-                    throw new ProxyProtocolException(400, "Invalid HTTP line ending");
-                return Encoding.Latin1.GetString(data, 0, length - 1);
+                (split ??= new MemoryStream()).Write(buffer, offset, bytes);
+                offset = count;
+                continue;
             }
+            int start = offset;
+            offset = end + 1;
+            if (split == null) return DecodeLine(buffer.AsSpan(start, bytes));
+            split.Write(buffer, start, bytes);
+            return DecodeLine(split.GetBuffer().AsSpan(0, (int)split.Length));
         }
-        throw new ProxyProtocolException(431, "Request header line too large");
+    }
+
+    static string DecodeLine(ReadOnlySpan<byte> line)
+    {
+        if (line.IsEmpty || line[^1] != '\r')
+            throw new ProxyProtocolException(400, "Invalid HTTP line ending");
+        return Encoding.Latin1.GetString(line[..^1]);
     }
 }
 
@@ -73,8 +91,20 @@ internal sealed record ProxyRequest(Uri Destination, string Host, int Port, bool
         Head.AsSpan(pathStart).CopyTo(absolute.AsSpan(pathStart + prefix.Length));
         return absolute;
     }
-    static bool Token(string name) => name.Length > 0 && name.All(c =>
-        char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_".Contains(c) || c == (char)96 || c is '|' or '~');
+    static bool Token(ReadOnlySpan<char> name)
+    {
+        foreach (char c in name)
+            if (!char.IsAsciiLetterOrDigit(c) && !"!#$%&'*+-.^_".Contains(c) && c != (char)96 && c is not ('|' or '~'))
+                return false;
+        return !name.IsEmpty;
+    }
+
+    static bool InvalidHeaderValue(ReadOnlySpan<char> value)
+    {
+        foreach (char c in value)
+            if (c < ' ' && c != '\t' || c == 127) return true;
+        return false;
+    }
 
     public static async Task<ProxyRequest> ReadAsync(ProxyInput input, CancellationToken token)
     {
@@ -82,24 +112,22 @@ internal sealed record ProxyRequest(Uri Destination, string Host, int Port, bool
         var parts = requestLine.Split(' ');
         if (parts.Length != 3 || !Token(parts[0]) || parts[2] is not ("HTTP/1.1" or "HTTP/1.0"))
             throw new ProxyProtocolException(400, "Invalid request line");
+        string method = parts[0], target = parts[1];
+        bool tunnel = method == "CONNECT";
         var headers = new List<KeyValuePair<string, string>>();
-        int total = requestLine.Length;
+        int total = requestLine.Length, headerCount = 0;
         while (true)
         {
             string line = await input.LineAsync(token).ConfigureAwait(false);
             if (line.Length == 0) break;
             total += line.Length + 2;
-            if (total > 32768 || headers.Count >= 128) throw new ProxyProtocolException(431, "Request headers too large");
+            if (total > 32768 || ++headerCount > 128) throw new ProxyProtocolException(431, "Request headers too large");
             int colon = line.IndexOf(':');
-            if (colon <= 0 || !Token(line[..colon])) throw new ProxyProtocolException(400, "Invalid request header");
-            string value = line[(colon + 1)..].Trim(' ', '\t');
-            if (value.Any(c => c < ' ' && c != '\t' || c == 127))
+            if (colon <= 0 || !Token(line.AsSpan(0, colon)) || InvalidHeaderValue(line.AsSpan(colon + 1)))
                 throw new ProxyProtocolException(400, "Invalid request header");
-            headers.Add(new(line[..colon], value));
+            if (!tunnel) headers.Add(new(line[..colon], line.AsSpan(colon + 1).Trim(" \t").ToString()));
         }
 
-        string method = parts[0], target = parts[1];
-        bool tunnel = method == "CONNECT";
         if (target.Any(c => c <= ' ' || c == '\\' || c == 127) || target.Contains('#'))
             throw new ProxyProtocolException(400, "Invalid request target");
         if (tunnel)

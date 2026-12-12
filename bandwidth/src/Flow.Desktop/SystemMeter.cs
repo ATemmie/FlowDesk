@@ -11,7 +11,10 @@ namespace Flow.Desktop;
 public sealed class SystemMeter : IAsyncDisposable
 {
     readonly ConcurrentDictionary<string,TrafficCounter> counters = new(StringComparer.OrdinalIgnoreCase);
-    readonly Dictionary<int,(long Checked,string? Path)> images = new();
+    // Only the ETW reader touches this cache. Keep the same refresh window
+    // for PID reuse, but avoid a second string lookup on every packet.
+    readonly Dictionary<int,(long Checked,TrafficCounter? Counter)> images = new();
+    long lastSweep;
     TraceEventSession? session;
     Task? reader;
     public IReadOnlyDictionary<string,TrafficCounter> Traffic => counters;
@@ -60,13 +63,16 @@ public sealed class SystemMeter : IAsyncDisposable
         long now=Environment.TickCount64;
         if(!images.TryGetValue(pid,out var app) || now-app.Checked>1500)
         {
-            string? path=null;
-            try{using var p=Process.GetProcessById(pid); path=p.MainModule?.FileName;}
-            catch(Exception ex) when(ex is ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
-            images[pid]=app=(now,path);
-            if(images.Count>4096) foreach(var stale in images.Where(x=>now-x.Value.Checked>5000).Select(x=>x.Key).ToArray()) images.Remove(stale);
+            string? path = WindowsOwner.ReadImage((uint)pid);
+            images[pid] = app = (now, string.IsNullOrEmpty(path) ? null : counters.GetOrAdd(path, static _ => new()));
+            if (images.Count > 4096 && now - lastSweep >= 5000)
+            {
+                lastSweep = now;
+                foreach (var item in images)
+                    if (now - item.Value.Checked > 5000) images.Remove(item.Key);
+            }
         }
-        if(!string.IsNullOrEmpty(app.Path)) counters.GetOrAdd(app.Path,_=>new()).Add(upload,size);
+        app.Counter?.Add(upload,size);
     }
     public async ValueTask DisposeAsync()
     {

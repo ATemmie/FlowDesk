@@ -21,3 +21,7 @@ __pycache__/
 rules.json
 windows-proxy-lease.json
 Browser-[0-9]*/
+appearance.txt
+/verification/*.json
+/verification/*.png
+/verification/ui-rules-*/

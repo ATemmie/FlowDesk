@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -7,10 +6,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using Flow.Core;
 using Microsoft.Win32;
@@ -27,7 +22,7 @@ public partial class MainWindow : Window
     readonly NativeUpload upload = new();
     readonly RuleFile file;
     readonly Dictionary<string,AppRow> byPath = new(StringComparer.OrdinalIgnoreCase);
-    readonly ObservableCollection<AppRow> rows = new();
+    readonly VisibleRows rows = new();
     readonly Dictionary<string,(long Download,long Upload)> previous = new(StringComparer.OrdinalIgnoreCase);
     Dictionary<string,AppLimit> rules = new(StringComparer.OrdinalIgnoreCase);
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(1000) };
@@ -38,167 +33,46 @@ public partial class MainWindow : Window
     long lastTick = Stopwatch.GetTimestamp();
     int ticks;
     string? highlighted;
-    public MainWindow(AccessMode startMode) : this(startMode, new RuleFile(Path.Combine(DesktopApps.Data, "rules.json"))) { }
+    public MainWindow(AccessMode startMode) : this(startMode, new RuleFile(Path.Combine(DesktopApps.Data, "rules.json")))
+    {
+        themePath=Path.Combine(DesktopApps.Data,"appearance.txt");
+        try { if(File.Exists(themePath) && File.ReadAllText(themePath).Trim()=="dark") SetTheme(true); }
+        catch(IOException) { }
+        catch(UnauthorizedAccessException) { }
+    }
     internal MainWindow(AccessMode startMode, RuleFile store)
     {
         file = store;
         InitializeComponent();
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);
-        SourceInitialized+=(_,_)=>DarkCaption();
+        SourceInitialized+=(_,_)=>Caption();
+        StateChanged+=async (_,_)=>{ if(!closing && WindowState!=WindowState.Minimized && timer.IsEnabled) await RefreshProcesses(); };
         SizeChanged+=(_,_)=>ArrangeConsole();
         ArrangeConsole();
         Apps.ItemsSource = rows;
-        CollectionViewSource.GetDefaultView(rows).Filter = Accept;
-        CollectionViewSource.GetDefaultView(rows).SortDescriptions.Add(new(nameof(AppRow.Activity),ListSortDirection.Descending));
-        CollectionViewSource.GetDefaultView(rows).SortDescriptions.Add(new(nameof(AppRow.Connections),ListSortDirection.Descending));
-        CollectionViewSource.GetDefaultView(rows).SortDescriptions.Add(new(nameof(AppRow.Name),ListSortDirection.Ascending));
+        Apps.MouseLeave+=(_,_)=>{ if(orderPending && !closing) Refilter(); };
         try { rules = file.Load(); } catch (Exception ex) { storeUnreadable = true; Notice.Text = "读取规则失败。原文件已保留。 " + ex.Message; }
         if (browser != null) Row(browser).Pinned = true;
         if (SteamAccess.FindExecutable() is string steam) Row(steam).Pinned=true;
         foreach (var rule in rules.Values) Row(rule.Path).Limit = rule;
+        Refilter();
         Loaded += async (_, _) =>
         {
-            await Perform(async () => { await Activate(startMode); if (!storeUnreadable) Notice.Text = mode == AccessMode.Proxy ? "点击「打开限速浏览器」即可开始。其他软件的接入地址在「连接方式」中。" : "已切换连接方式。"; });
+            await Perform(async () => { await Activate(startMode); if (!storeUnreadable) Notice.Text = mode == AccessMode.Proxy ? "选择应用设置上限，按 Ctrl+K 搜索程序。" : "已切换连接方式。"; });
             if (closing) return;
             await RefreshProcesses();
             if (closing) return;
-            if (Apps.SelectedItem == null && browser != null && byPath.TryGetValue(browser, out var row))
-                Apps.SelectedItem = row;
+            if(Apps.SelectedItem==null && browser!=null && byPath.TryGetValue(browser,out var row) && rows.Contains(row))
+            {
+                Apps.SelectedItem=row;
+                Apps.ScrollIntoView(row);
+            }
             timer.Start();
         };
         timer.Tick += Tick;
         Closing += ClosingWindow;
         State();
-    }
-    void ArrangeConsole()
-    {
-        double w=ActualWidth>0?ActualWidth:Width, h=ActualHeight>0?ActualHeight:Height;
-        bool narrow=w<1000, shortScreen=h<685;
-        HeroSide.Width=EditorSide.Width=new GridLength(narrow?235:288);
-        MetricWidth.Width=new GridLength(narrow?116:158);
-        HeroRow.Height=new GridLength(shortScreen?158:206);
-        HeaderRow.Height=new GridLength(shortScreen?53:66);
-        FooterRow.Height=new GridLength(shortScreen?44:52);
-        DownSpeed.FontSize=UpSpeed.FontSize=shortScreen?34:46;
-        DownSpeed.LineHeight=UpSpeed.LineHeight=shortScreen?36:49;
-        RootGrid.Margin=new Thickness(narrow?13:24,0,narrow?13:24,0);
-        Sculpture.Width=narrow?137:180;
-        ListHelp.Visibility=shortScreen?Visibility.Collapsed:Visibility.Visible;
-    }
-    [DllImport("dwmapi.dll")]
-    static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
-    void DarkCaption()
-    {
-        if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763) || SystemParameters.HighContrast) return;
-        nint hwnd=new WindowInteropHelper(this).Handle;
-        int enabled=1, surface=0x171514, text=0xECF2F4;
-        DwmSetWindowAttribute(hwnd,20,ref enabled,4);
-        DwmSetWindowAttribute(hwnd,35,ref surface,4);
-        DwmSetWindowAttribute(hwnd,36,ref text,4);
-    }
-    AppRow Row(string path)
-    {
-        if (byPath.TryGetValue(path, out var r)) return r;
-        r = new(path) { Limit = rules.GetValueOrDefault(path) }; byPath.Add(path, r); rows.Add(r); return r;
-    }
-    async void Tick(object? sender,EventArgs args)
-    {
-        if(closing) return;
-        UpdateTraffic(); State();
-        try
-        {
-            if(!busy && lease?.OwnershipLost==true)
-                await Perform(async ()=>{ await RestoreProxy(); Notice.Text="系统代理已由其他程序更改，带宽台已结束接入。"; });
-        }
-        catch(Exception ex){ Notice.Text="暂时无法检查系统代理状态。 "+ex.Message; }
-        if(++ticks % 4==0) await RefreshProcesses();
-    }
-    bool Accept(object item)
-    {
-        var r=(AppRow)item;
-        string query=SearchBox.Text.Trim();
-        return (ShowAll.IsChecked == true || r.Pinned || r.Seen || r.Connections>0 || r.Limit != null) &&
-            (r.Path.Contains(query,StringComparison.OrdinalIgnoreCase) || r.DisplayName.Contains(query,StringComparison.OrdinalIgnoreCase));
-    }
-    void Refilter() { if (Apps?.ItemsSource != null) { CollectionViewSource.GetDefaultView(rows).Refresh(); ListCount.Text=Apps.Items.Count.ToString(CultureInfo.CurrentCulture); } }
-    void Search_Changed(object sender, TextChangedEventArgs e) { if (SearchHint is null) return; SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; Refilter(); }
-    void Filter_Changed(object sender, RoutedEventArgs e) => Refilter();
-    async Task RefreshProcesses()
-    {
-        if (refreshing || closing) return;
-        refreshing = true;
-        try
-        {
-            var (active,connected) = await Task.Run(()=> (DesktopApps.Processes(),WindowsOwner.EstablishedApps()));
-            if (closing) return;
-            foreach (var r in rows) { r.Processes = 0; r.Connections=0; }
-            foreach(var (path,amount) in connected) Row(path).Connections=amount;
-            foreach (var (path, count) in active.OrderBy(x => Path.GetFileName(x.Key), StringComparer.OrdinalIgnoreCase)) Row(path).Processes = count;
-            foreach (var r in rows.ToArray())
-            {
-                if (r.Processes == 0 && r.Connections==0 && r.Limit == null && !r.Pinned && !r.Seen && r.Path != highlighted) { rows.Remove(r); byPath.Remove(r.Path); }
-                else r.Refresh();
-            }
-            Refilter();
-        }
-        catch (Exception ex) { Notice.Text = "刷新进程失败。 " + ex.Message; }
-        finally { refreshing = false; }
-    }
-    void UpdateTraffic()
-    {
-        var now = Stopwatch.GetTimestamp();
-        double secs = Math.Max(.01, Stopwatch.GetElapsedTime(lastTick, now).TotalSeconds); lastTick=now;
-        if (!started || (mode != AccessMode.Proxy && !meter.Active)) { UpSpeed.Text = DownSpeed.Text = "—"; UpUnit.Text=DownUnit.Text=""; return; }
-        var list = mode == AccessMode.Proxy ? proxy.Traffic : meter.Traffic;
-        double down=0,up=0;
-        bool newSeen = false;
-        foreach (var (path,counter) in list)
-        {
-            var current=counter.Read(); var prior=previous.GetValueOrDefault(path); previous[path]=current;
-            var d=Math.Max(0,current.Download-prior.Download)/secs; var u=Math.Max(0,current.Upload-prior.Upload)/secs;
-            down+=d; up+=u; var r=Row(path); newSeen |= !r.Seen; r.Seen=true;
-            r.DownBytes=d; r.UpBytes=u; r.Down=DesktopApps.Rate(d); r.Up=DesktopApps.Rate(u); r.Refresh();
-        }
-        SetReadout(DownSpeed,DownUnit,down); SetReadout(UpSpeed,UpUnit,up); Plot.Update(down,up);
-        if (newSeen) Refilter();
-    }
-    static void SetReadout(TextBlock number,TextBlock unit,double speed)
-    {
-        var parts=DesktopApps.Rate(speed).Split(' ',2);
-        number.Text=parts[0]; unit.Text=parts[1];
-    }
-    void App_Selected(object sender, SelectionChangedEventArgs e)
-    {
-        var r=Apps.SelectedItem as AppRow;
-        if (string.Equals(highlighted,r?.Path,StringComparison.OrdinalIgnoreCase) && r!=null) return;
-        highlighted=r?.Path; BindEditor();
-    }
-    void BindEditor()
-    {
-        var r=Apps.SelectedItem as AppRow;
-        Editor.IsEnabled=r!=null && !busy && !storeUnreadable;
-        SelectedName.Text=r?.DisplayName ?? "选择一个程序";
-        DesktopIcon.SetExecutable(SelectedIcon,r?.Path);
-        SelectedPath.Text=r?.Path ?? "点击左侧一行来设置下载和上传上限。";
-        SelectedPath.ToolTip=r?.Path;
-        DownLimit.Text=Display(r?.Limit?.Download ?? 0); UpLimit.Text=Display(r?.Limit?.Upload ?? 0);
-        RemoveButton.IsEnabled=r?.Limit!=null;
-        SaveButton.IsEnabled=Editor.IsEnabled;
-        DownLimit.IsEnabled=mode!=AccessMode.Upload;
-        bool steam=SteamAccess.IsClient(r?.Path);
-        SteamPanel.Visibility=steam ? Visibility.Visible : Visibility.Collapsed;
-        SteamDetail.Text=steam ? SteamAccess.ReadSavedLimit(r!.Path) : "";
-    }
-    static string Display(long value) => value==0 ? "" : ((decimal)value/1024).ToString("0.##########", CultureInfo.CurrentCulture);
-    static long Parse(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return 0;
-        if (!decimal.TryParse(raw.Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture,out var n) || n<=0 || n > AppLimit.MaxRate/1024)
-            throw new ArgumentException("请输入大于 0 的 KiB/s 数值。留空代表不限速。");
-        var bytes=decimal.ToInt64(decimal.Round(n*1024));
-        if (bytes==0) throw new ArgumentException("最小速度为 1 B/s，约 0.001 KiB/s。");
-        return bytes;
     }
     async Task Commit(string path, AppLimit? next)
     {
@@ -207,14 +81,20 @@ public partial class MainWindow : Window
         if (next==null || (next.Upload==0 && next.Download==0)) copy.Remove(path);
         else copy[path]=next.Validate();
         await ApplyNative(copy.Values,lifetime.Token);
-        try { file.Save(copy.Values); }
+        try { await Task.Run(()=>file.Save(copy.Values)); }
         catch
         {
             await ApplyNative(rules.Values,CancellationToken.None);
             throw;
         }
+        removed=copy.ContainsKey(path)?null:rules.GetValueOrDefault(path);
+        UndoRemove.Visibility=removed!=null?Visibility.Visible:Visibility.Collapsed;
+        UndoRemove.ToolTip=removed==null?null:"恢复 "+Path.GetFileName(removed.Path)+" 的规则";
         rules=copy; proxy.SetRules(rules.Values);
-        var r=Row(path); r.Limit=rules.GetValueOrDefault(path); r.Pinned=true; r.Refresh(); Refilter(); BindEditor();
+        if(mode==AccessMode.Upload && next!=null && drafts.TryGetValue(path,out var pending) && pending.Down!=FormatLimit(next.Download,pending.MiB))
+            drafts[path]=(pending.Down,FormatLimit(next.Upload,pending.MiB),pending.MiB);
+        else drafts.Remove(path);
+        var r=Row(path); r.Limit=rules.GetValueOrDefault(path); r.Pinned=true; r.Refresh(); Refilter(); if(Apps.SelectedItem==r) BindEditor();
     }
     Task ApplyNative(IEnumerable<AppLimit> value,CancellationToken token) => !started || paused ? Task.CompletedTask : mode switch
     {
@@ -231,10 +111,17 @@ public partial class MainWindow : Window
     void Preset_Click(object sender,RoutedEventArgs e)
     {
         if(sender is not Button {Tag:string value} || !DownLimit.IsEnabled) return;
-        DownLimit.Text=value;
+        DownLimit.Text=Display(long.Parse(value,CultureInfo.InvariantCulture)*1024);
         DownLimit.Focus();
         DownLimit.SelectAll();
         Notice.Text="已填入下载上限，点击「应用规则」生效。";
+    }
+    void UploadPreset_Click(object sender,RoutedEventArgs e)
+    {
+        if(sender is not Button {Tag:string value} || !UpLimit.IsEnabled) return;
+        UpLimit.Text=Display(long.Parse(value,CultureInfo.InvariantCulture)*1024);
+        UpLimit.Focus(); UpLimit.SelectAll();
+        Notice.Text="已填入上传上限，点击「应用规则」生效。";
     }
     async void Save_Click(object sender, RoutedEventArgs e)
     {
@@ -243,7 +130,7 @@ public partial class MainWindow : Window
         {
             var dl=mode==AccessMode.Upload ? r.Limit?.Download ?? 0 : Parse(DownLimit.Text);
             await Commit(r.Path,new(r.Path,dl,Parse(UpLimit.Text)));
-            Notice.Text=paused ? $"已保存 {r.Name} 的规则；恢复规则后生效。" : mode==AccessMode.Proxy ? $"已保存 {r.Name} 的规则；仅限经过本地代理的连接。" : $"已保存 {r.Name} 的规则。";
+            Notice.Text=!rules.ContainsKey(r.Path) ? $"{r.Name} 未设置上限。" : paused ? $"已保存 {r.Name} 的规则；恢复规则后生效。" : mode==AccessMode.Proxy ? $"已保存 {r.Name} 的规则；仅限经过本地代理的连接。" : $"已保存 {r.Name} 的规则。";
         });
     }
     async void Remove_Click(object sender,RoutedEventArgs e)
@@ -259,7 +146,7 @@ public partial class MainWindow : Window
     }
     void FocusRow(string path)
     {
-        var r=Row(path); r.Pinned=true; SearchBox.Clear(); Refilter(); Apps.SelectedItem=r; Apps.ScrollIntoView(r); BindEditor();
+        var r=Row(path); r.Pinned=true; RulesOnly.IsChecked=false; SearchBox.Clear(); Refilter(); Apps.SelectedItem=r; Apps.ScrollIntoView(r); BindEditor();
     }
     async void Browser_Click(object sender,RoutedEventArgs e)
     {
@@ -268,6 +155,12 @@ public partial class MainWindow : Window
         {
             if(mode!=AccessMode.Proxy || !proxy.Running) throw new InvalidOperationException("请先启用浏览器与代理模式。");
             if(DesktopApps.IsAdmin) throw new InvalidOperationException("请重新以普通权限打开带宽台，再启动浏览器。");
+            if(!rules.ContainsKey(browser) && drafts.ContainsKey(browser))
+            {
+                FocusRow(browser);
+                Notice.Text="浏览器的上限尚未应用，请先应用规则或点击「还原」。";
+                return;
+            }
             if(!rules.ContainsKey(browser)) await Commit(browser,new(browser,1048576,0));
             FocusRow(browser); DesktopApps.LaunchBrowser(browser,proxy.Port);
             Notice.Text=paused ? "专用浏览器已打开。点击「恢复规则」开始限速。" : "专用浏览器已打开。调整右侧上限可立即影响正在传输的连接。";
@@ -282,24 +175,45 @@ public partial class MainWindow : Window
         catch(Exception ex) { Notice.Text="操作未完成。 " + ex.Message; }
         finally { busy=false; State(); if (closing) _ = Dispatcher.BeginInvoke(new Action(Close)); }
     }
+    void SetModeHint()
+    {
+        BrowserHint.Text=mode switch
+        {
+            AccessMode.Upload=>"Windows QoS 仅限制上传。退出或暂停时自动撤回本工具的临时策略。",
+            AccessMode.System=>"通过本机 NetLimiter 服务限制直接联网程序的下载和上传。",
+            _ when lease!=null=>"已接入遵循 Windows 系统代理的新连接。",
+            _ when DesktopApps.IsAdmin=>"在应用中手动设置以下代理地址。启动专用浏览器需要普通权限。",
+            _ when compact=>"仅统计和限制经过代理的流量。",
+            _=>"仅统计和限制经过代理的流量。可打开专用浏览器，或接入使用系统代理的应用。"
+        };
+    }
     void State()
     {
-        ModeTitle.Text=mode switch {AccessMode.Upload=>"系统\n上传",AccessMode.System=>"全局\n双向",_=>lease==null?"浏览器\n代理":"日常\n应用"};
-        WholeButton.Visibility=mode==AccessMode.Proxy && !DesktopApps.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+        if(started && mode==AccessMode.Proxy && !proxy.Running){started=false;Notice.Text="代理已停止，请在「连接方式」中重新启用。";}
+        bool local=mode==AccessMode.Proxy;
+        ModeTitle.Text=mode switch {AccessMode.Upload=>"Windows 上传",AccessMode.System=>"全局双向",_=>lease==null?"浏览器与代理":"日常应用"};
+        ConnectActions.Visibility=local && !DesktopApps.IsAdmin ? Visibility.Visible:Visibility.Collapsed;
+        AddressButton.Visibility=local && started?Visibility.Visible:Visibility.Collapsed;
+        Address.Text=local && started?$"http://127.0.0.1:{proxy.Port}":"";
         WholeButton.Content=lease==null?"接入日常应用":"恢复系统代理";
         WholeButton.IsEnabled=!busy && started;
         Editor.IsEnabled=Apps.SelectedItem is AppRow && !busy && !storeUnreadable;
-        PauseButton.IsEnabled=!busy && started; PauseButton.Content=paused?"恢复规则":"暂停规则";
-        BrowserButton.IsEnabled=!busy && started && mode==AccessMode.Proxy && browser!=null && !DesktopApps.IsAdmin;
-        BrowserButton.Visibility=mode==AccessMode.Proxy ? Visibility.Visible : Visibility.Collapsed;
-        TestButton.Content=mode==AccessMode.Proxy?"本机测速":"代理自测";
-        BrowserHint.Text=mode==AccessMode.Upload ? "Windows 原生模式对选中程序执行上传上限。" : mode==AccessMode.System ? "此方式使用本机已有的 NetLimiter 服务。" : lease!=null ? "已接入使用 Windows 系统代理的新连接。" : "点击「接入日常应用」，或用下方的专用浏览器开始。";
-        AccessButton.IsEnabled=!busy; SaveButton.IsEnabled=!busy && !storeUnreadable && Apps.SelectedItem is AppRow; RemoveButton.IsEnabled=!busy && Apps.SelectedItem is AppRow {Limit:not null} && !storeUnreadable;
-        StateTitle.Text=!started?"尚未启用":paused?"规则已暂停":mode==AccessMode.Upload?"系统上传策略已启用":"正在监测";
-        StatusLamp.Fill=!started || paused ? Brushes.Silver : (Brush)FindResource("LiveBrush");
-        StateDetail.Text=!started?"通过连接方式启用":paused?"本工具的规则已暂停":mode==AccessMode.Proxy?$"{proxy.Connections} 个连接 · {(lease==null?"独立代理":"日常应用已接入")}":mode==AccessMode.Upload?$"{upload.AppliedCount} 条上传策略":$"{service.AppliedCount} 条服务规则";
-        if(started && mode!=AccessMode.Proxy && !meter.Active) { StateDetail.Text+=" · 测量不可用"; StateDetail.ToolTip=meter.Error; }
-        if(started && mode==AccessMode.Proxy && !proxy.Running){ started=false; StateTitle.Text="代理已停止"; Notice.Text="在「连接方式」中重新启用。"; }
+        PauseButton.IsEnabled=!busy && started;
+        PauseButton.Content=paused?"恢复规则":"暂停规则";
+        BrowserButton.IsEnabled=!busy && started && local && browser!=null && !DesktopApps.IsAdmin && !storeUnreadable;
+        if(TestButton.IsEnabled) TestLabel.Text=local?"本机测速":"代理自测";
+        SetModeHint();
+        AccessButton.IsEnabled=AddButton.IsEnabled=UndoRemove.IsEnabled=!busy;
+        SaveButton.IsEnabled=Editor.IsEnabled;
+        RemoveButton.IsEnabled=Editor.IsEnabled && Apps.SelectedItem is AppRow {Limit:not null};
+        bool meterFailed=started && !local && !meter.Active;
+        StateTitle.Text=!started?"尚未启用":paused?"规则已暂停":meterFailed?"测量不可用":"正在监测";
+        string color=!started || paused || meterFailed?"Slate":"LiveBrush";
+        StatusLamp.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,color);
+        StateTitle.SetResourceReference(TextBlock.ForegroundProperty,color);
+        displayedConnections=proxy.Connections;
+        StateDetail.Text=!started?"尚未接入":local?$"{displayedConnections} 个代理连接  ·  {(lease==null?"独立代理":"系统代理已接入")}":mode==AccessMode.Upload?$"{upload.AppliedCount} 条上传策略":$"{service.AppliedCount} 条服务规则";
+        StateDetail.ToolTip=meterFailed?meter.Error:null;
     }
     async Task Activate(AccessMode target)
     {
@@ -332,15 +246,26 @@ public partial class MainWindow : Window
         if(started && mode==AccessMode.System) await service.ClearAsync();
         await proxy.StopAsync(); await meter.DisposeAsync(); started=false;
         Plot.Reset();
-        foreach(var r in rows){r.Down=r.Up="—";r.DownBytes=r.UpBytes=0;r.Seen=false;r.Refresh();}
+        totalDown=totalUp=0;
+        DownTotal.Text=UpTotal.Text=Volume(0);
+        foreach(var r in byPath.Values){r.Down=r.Up="—";r.DownBytes=r.UpBytes=0;r.Seen=false;r.Refresh();}
         DownSpeed.Text=UpSpeed.Text="—";
+        UpUnit.Text=DownUnit.Text="";
     }
     async void Access_Click(object sender,RoutedEventArgs e)
     {
-        if(busy) return;
-        if(serviceStatus==null) { await Perform(async ()=>{ serviceStatus=await InstalledService.ProbeAsync(lifetime.Token); }); }
-        if(closing) return;
+        if(busy || closing) return;
         var dialog=new AccessWindow(mode,proxy.Port,serviceStatus?.Usable==true,serviceStatus?.Reason){Owner=this};
+        if(InstalledService.Available && serviceStatus?.Usable!=true)
+            dialog.Loaded+=async (_,_)=>{
+                dialog.ShowAvailability(false,"正在检查本机 NetLimiter 服务和授权…");
+                try
+                {
+                    serviceStatus=await InstalledService.ProbeAsync(lifetime.Token);
+                    if(dialog.IsVisible) dialog.ShowAvailability(serviceStatus.Value.Usable,serviceStatus.Value.Reason);
+                }
+                catch(Exception ex){ if(dialog.IsVisible) dialog.ShowAvailability(false,ex.Message); }
+            };
         if(dialog.ShowDialog()!=true) return;
         await SwitchTo(dialog.Selected);
     }
@@ -392,10 +317,10 @@ public partial class MainWindow : Window
     });
     async void Test_Click(object sender,RoutedEventArgs e)
     {
-        TestButton.IsEnabled=false; Notice.Text="正在本机通过独立代理测试真实收发速度…";
+        TestLabel.Text="测速中…"; TestButton.IsEnabled=false; Notice.Text="正在本机通过独立代理测试真实收发速度…";
         try { using var timeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); timeout.CancelAfter(TimeSpan.FromSeconds(15)); Notice.Text=await LocalCheck.RunAsync(timeout.Token); }
         catch(Exception ex){if(!closing) Notice.Text="本机测速未完成。 "+ex.Message;}
-        finally{TestButton.IsEnabled=true;}
+        finally{TestButton.IsEnabled=true; TestLabel.Text=mode==AccessMode.Proxy?"本机测速":"代理自测";}
     }
     async void ClosingWindow(object? sender,CancelEventArgs e)
     {

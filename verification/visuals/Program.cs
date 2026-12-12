@@ -15,13 +15,9 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        var root=new Grid{Width=680,Height=316,Background=new SolidColorBrush(Color.FromRgb(27,29,32))};
-        root.RowDefinitions.Add(new RowDefinition{Height=new GridLength(130)});
-        root.RowDefinitions.Add(new RowDefinition());
-        var hero=new Border{Width=300,Height=130,HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(5),Background=new SolidColorBrush(Color.FromRgb(255,104,61)),Child=new SignalKnot()};
-        root.Children.Add(hero);
+        var root=new Grid{Width=680,Height=316,Background=Brushes.White};
         var rate=new RatePlot{Margin=new Thickness(12)};
-        root.Children.Add(rate);Grid.SetRow(rate,1);
+        root.Children.Add(rate);
         var inject=typeof(RatePlot).GetMethod("AddSample",BindingFlags.Instance|BindingFlags.NonPublic)!;
         var timer=Stopwatch.StartNew();double stamp=(double)Stopwatch.GetTimestamp()/Stopwatch.Frequency;
         for(int i=0;i<60;i++)
@@ -35,6 +31,6 @@ internal static class Program
         var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
         using var output=File.Create(args[0]);png.Save(output);
         rate.Reset();rate.Update(0,0);
-        Console.WriteLine("Native geometry and test-only chart rendered in "+timer.ElapsedMilliseconds+" ms.");
+        Console.WriteLine("Rate chart rendered in "+timer.ElapsedMilliseconds+" ms.");
     }
 }

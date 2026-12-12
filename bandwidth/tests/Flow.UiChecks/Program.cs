@@ -247,6 +247,9 @@ static class Program
             Check(clock.Elapsed.TotalSeconds>=30 && !finish.IsCompleted,"Expected sustained live traffic at screenshot time");
             grid.SelectedItem=curl;
             await Render(w,Path.Combine(outDir,"02-live-traffic.png"));
+            await Click(w,"ThemeButton");
+            await Render(w,Path.Combine(outDir,"06-dark.png"));
+            await Click(w,"ThemeButton");
             Type(w,"DownLimit","832");
             Find<TextBox>(w,"DownLimit").Focus();
             Find<TextBox>(w,"DownLimit").SelectAll();
@@ -316,6 +319,35 @@ static class Program
         string fractional = 321.5m.ToString(CultureInfo.CurrentCulture);
         Type(w, "DownLimit", fractional);
         Type(w, "UpLimit", "128");
+        Find<RadioButton>(w,"Mib").IsChecked=true;
+        Check(decimal.Parse(down.Text,CultureInfo.CurrentCulture)*1024==321.5m && decimal.Parse(up.Text,CultureInfo.CurrentCulture)*1024==128,"Unit conversion lost information");
+        Find<RadioButton>(w,"Kib").IsChecked=true;
+        Check(down.Text==fractional && up.Text=="128","Round trip changed values");
+        Type(w,"UpLimit","19");
+        await Click(w,"QuickUpload");
+        await Click(w,"QuickDownload");
+        Check(up.Text=="128" && down.Text=="5120" && store.Load().Count==0,"Presets committed prematurely");
+        await Click(w,"ResetEdit");
+        Check(down.Text=="" && up.Text=="","Cannot discard pending inputs");
+        Type(w,"UpLimit","128");
+        Type(w,"DownLimit",fractional);
+        grid.SelectedItem=grid.Items.OfType<AppRow>().First(r=>r!=browser);
+        grid.SelectedItem=browser;
+        Check(down.Text==fractional && up.Text=="128","Draft lost after switching rows");
+        Type(w,"SearchBox","no-such-flow-ui-application");
+        await Render(w,Path.Combine(root,"ui-empty.png"));
+        await Click(w,"ClearSearch");
+        grid.SelectedItem=browser;
+        Check(down.Text==fractional && up.Text=="128","Draft lost after filtering");
+        Find<RadioButton>(w,"Range300").IsChecked=true;
+        await Click(w,"ThemeButton");
+        await Render(w,Path.Combine(root,"ui-dark.png"));
+        Check(w.Background?.ToString()=="#FF10151F","Dark theme not applied");
+        await Click(w,"ThemeButton");
+        Check(w.Background?.ToString()=="#FFF2F5F9","Light theme not restored");
+        Find<RadioButton>(w,"Range900").IsChecked=true;
+        Find<RadioButton>(w,"Range60").IsChecked=true;
+        results["unitsDraftsPresetsTheme"]=true;
         await Task.Delay(4350); // The real application refreshes its process list every four ticks.
         Check(down.Text == fractional && up.Text == "128" && grid.SelectedItem == browser,
             "Background refresh reset unsaved input or selection");
@@ -323,6 +355,13 @@ static class Program
         await Click(w, "SaveButton");
         await Wait(() => store.Load().TryGetValue(browser.Path, out var r) &&
             r.Download == (long)(321.5m * 1024) && r.Upload == 128 * 1024, "Rule persistence");
+        await Wait(()=>Find<Button>(w,"SaveButton").IsEnabled,"Rule editor did not reenable");
+        var rulesOnly=Find<CheckBox>(w,"RulesOnly");
+        rulesOnly.IsChecked=true;
+        Check(grid.Items.Count==1 && grid.Items.Contains(browser) && showAll.IsChecked==false,"Saved-only filter");
+        rulesOnly.IsChecked=false;
+        grid.SelectedItem=browser;
+        results["filterByRules"]=true;
         results["saved"] = store.Load()[browser.Path];
         await Render(w, Path.Combine(root, "ui-editor.png"));
 
@@ -376,8 +415,15 @@ static class Program
             "Reopening the UI did not restore the saved rules");
         await Click(reopened, "RemoveButton");
         await Wait(() => store.Load().Count == 0, "Removing a rule did not persist");
+        await Wait(()=>Find<Button>(reopened,"SaveButton").IsEnabled,"Remove did not finish");
         Check(Find<TextBox>(reopened, "DownLimit").Text == "" && !Find<Button>(reopened, "RemoveButton").IsEnabled,
             "Editor did not reflect rule removal");
+        await Click(reopened,"UndoRemove");
+        await Wait(()=>store.Load().ContainsKey(browser.Path) && Find<Button>(reopened,"SaveButton").IsEnabled,"Undo remove did not persist");
+        Check(store.Load()[browser.Path].Upload==64*1024,"Undo lost upload cap");
+        await Click(reopened,"RemoveButton");
+        await Wait(()=>store.Load().Count==0 && Find<Button>(reopened,"SaveButton").IsEnabled,"Second remove failed");
+        results["undoRemove"]=true;
         await Close(reopened);
         results["reopenRemoveClose"] = true;
         results["passed"] = true;
